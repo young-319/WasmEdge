@@ -221,6 +221,13 @@ public:
            Inner.Data.Externalize;
   }
 
+  // Struct/array references are the GC heap types the runtime retains as host
+  // roots; centralized here so the executor and C API agree on what to retain.
+  bool isGCRefType() const noexcept {
+    return (Inner.Data.HTCode == TypeCode::StructRef) ||
+           (Inner.Data.HTCode == TypeCode::ArrayRef);
+  }
+
   bool isNullableRefType() const noexcept {
     return (Inner.Data.Code == TypeCode::RefNull);
   }
@@ -289,7 +296,7 @@ public:
 
   void setExternalized() noexcept { Inner.Data.Externalize = 1U; }
   void setInternalized() noexcept { Inner.Data.Externalize = 0U; }
-  bool isExternalized() noexcept { return Inner.Data.Externalize != 0U; }
+  bool isExternalized() const noexcept { return Inner.Data.Externalize != 0U; }
 
 private:
   union {
@@ -356,7 +363,7 @@ private:
 
 // >>>>>>>> Value definitions >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
 
-/// FuncRef definition.
+/// Forward declarations for the reference instance types.
 namespace Runtime::Instance {
 class FunctionInstance;
 class StructInstance;
@@ -381,12 +388,10 @@ struct RefVariant {
   RefVariant(const Runtime::Instance::FunctionInstance *P) noexcept {
     setData(TypeCode::FuncRef, reinterpret_cast<const void *>(P));
   }
-  RefVariant(const Runtime::Instance::StructInstance *P) noexcept {
-    setData(TypeCode::StructRef, reinterpret_cast<const void *>(P));
-  }
-  RefVariant(const Runtime::Instance::ArrayInstance *P) noexcept {
-    setData(TypeCode::ArrayRef, reinterpret_cast<const void *>(P));
-  }
+  // Struct/array instances need their concrete (ValType, ptr) heap type; the
+  // catch-all above would mis-tag them as ExternRef, so reject them here.
+  RefVariant(const Runtime::Instance::StructInstance *) = delete;
+  RefVariant(const Runtime::Instance::ArrayInstance *) = delete;
 
   // Getter for type.
   const ValType &getType() const noexcept {
@@ -399,6 +404,19 @@ struct RefVariant {
   // Getter for pointer.
   template <typename T> T *getPtr() const noexcept {
     return reinterpret_cast<T *>(toArray()[1]);
+  }
+
+  // Getter for the pointer stored at the front of the referenced object. A
+  // concrete-typed ref points at a GC struct/array (GCInstance::RawData) or a
+  // typed function reference (CompositeBase / FunctionInstance), all beginning
+  // with their defining `const ModuleInstance *`. memcpy avoids the
+  // type-punning UB of reinterpret_cast'ing the payload to the wrong concrete
+  // type. Ref must be non-null.
+  template <typename T> T *getInnerPtr() const noexcept {
+    assuming(getPtr<void>() != nullptr);
+    T *Ptr = nullptr;
+    std::memcpy(&Ptr, getPtr<void>(), sizeof(Ptr));
+    return Ptr;
   }
 
   // Check whether it is null.

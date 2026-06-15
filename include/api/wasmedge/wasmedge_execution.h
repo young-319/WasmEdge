@@ -264,6 +264,12 @@ WasmEdge_ExecutorRegisterImportWithAlias(
 /// context from the module instance. Then developers can invoke the function
 /// through this API.
 ///
+/// A returned struct/array (GC) reference is retained as a collector root to
+/// keep it alive for the host; release it with `WasmEdge_ExecutorReleaseRef`
+/// (or `WasmEdge_ExecutorReleaseAllRefs`) when done. If the `Returns` buffer is
+/// smaller than the function arity, the overflow values are discarded and any
+/// GC reference among them is released automatically.
+///
 /// \param Cxt the WasmEdge_ExecutorContext.
 /// \param FuncCxt the function instance context to invoke.
 /// \param Params the WasmEdge_Value buffer with the parameter values.
@@ -298,6 +304,47 @@ WasmEdge_ExecutorAsyncInvoke(WasmEdge_ExecutorContext *Cxt,
                              const WasmEdge_FunctionInstanceContext *FuncCxt,
                              const WasmEdge_Value *Params,
                              const uint32_t ParamLen) WASMEDGE_CAPI_NOEXCEPT;
+
+/// Release one GC reference retained as a collector root by this executor.
+///
+/// `WasmEdge_ExecutorInvoke` / `WasmEdge_ExecutorAsyncInvoke` retain every
+/// returned struct/array (GC) reference as a collector root, held until
+/// released (a long-lived executor that never releases leaks them until
+/// destroyed). References match by pointer identity and are retained by
+/// multiplicity: a reference retained N times must be released N times.
+/// Non-retained values are ignored. Mirrors `WasmEdge_VMReleaseRef` for the
+/// direct executor API.
+///
+/// \param Cxt the WasmEdge_ExecutorContext.
+/// \param Ref the WasmEdge_Value GC reference to release one retention of.
+WASMEDGE_CAPI_EXPORT extern void
+WasmEdge_ExecutorReleaseRef(WasmEdge_ExecutorContext *Cxt,
+                            const WasmEdge_Value Ref) WASMEDGE_CAPI_NOEXCEPT;
+
+/// Release one retention of each of the given GC references.
+///
+/// Equivalent to calling `WasmEdge_ExecutorReleaseRef` for each element. Values
+/// that are not retained GC references are ignored.
+///
+/// \param Cxt the WasmEdge_ExecutorContext.
+/// \param Refs the WasmEdge_Value buffer of GC references to release.
+/// \param Len the buffer length.
+WASMEDGE_CAPI_EXPORT extern void
+WasmEdge_ExecutorReleaseRefs(WasmEdge_ExecutorContext *Cxt,
+                             const WasmEdge_Value *Refs,
+                             const uint32_t Len) WASMEDGE_CAPI_NOEXCEPT;
+
+/// Release every GC reference retained as a collector root by this executor.
+///
+/// Drops all retained roots at once so the collector can reclaim the objects
+/// once otherwise unreachable. Use this for references the host can no longer
+/// name: an externalized struct/array returned as externref (which the by-value
+/// release APIs cannot match), or a GC reference dropped on async return-buffer
+/// overflow (see `WasmEdge_AsyncGet`).
+///
+/// \param Cxt the WasmEdge_ExecutorContext.
+WASMEDGE_CAPI_EXPORT extern void WasmEdge_ExecutorReleaseAllRefs(
+    WasmEdge_ExecutorContext *Cxt) WASMEDGE_CAPI_NOEXCEPT;
 
 /// Deletion of the WasmEdge_ExecutorContext.
 ///
@@ -477,7 +524,14 @@ WASMEDGE_CAPI_EXPORT uint32_t WasmEdge_AsyncGetReturnsLength(
 /// This function will wait until the execution finishes and return the
 /// execution status and the return values.
 /// If the `Returns` buffer length is smaller than the arity of the function,
-/// the overflowed return values will be discarded.
+/// the overflowed return values will be discarded. Unlike the synchronous APIs,
+/// a discarded GC reference is NOT released here: the result is backed by a
+/// shared future, so the host may call again with a larger buffer and must
+/// still see every reference. A discarded async reference thus stays retained
+/// and, never handed back, can only be freed via `WasmEdge_VMReleaseAllRefs`
+/// (VM) or `WasmEdge_ExecutorReleaseAllRefs` (executor). A reference handed
+/// back in `Returns` stays retained and must be released with
+/// `WasmEdge_VMReleaseRef` / `WasmEdge_ExecutorReleaseRef` when done.
 ///
 /// \param Cxt the WasmEdge_Async.
 /// \param [out] Returns the WasmEdge_Value buffer to fill the return values.

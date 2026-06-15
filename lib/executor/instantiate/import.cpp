@@ -245,6 +245,10 @@ Expect<void> Executor::instantiate(
       }
       // Set the matched table address in the module instance.
       ModInst.importTable(ImpInst);
+      // Attach this executor's GC allocator so an imported (e.g. host)
+      // anyref/externref table is scanned as a root and has live write
+      // barriers. Idempotent: a table already owned by an allocator keeps it.
+      ImpInst->setAllocator(Allocator);
       break;
     }
     case ExternalType::Memory: {
@@ -313,6 +317,10 @@ Expect<void> Executor::instantiate(
       }
       // Set the matched global address in the module instance.
       ModInst.importGlobal(ImpInst);
+      // Attach this executor's GC allocator so an imported (e.g. host)
+      // anyref/externref global is scanned as a root and has a live write
+      // barrier. Idempotent: a global already owned by an allocator keeps it.
+      ImpInst->setAllocator(Allocator);
       break;
     }
     default:
