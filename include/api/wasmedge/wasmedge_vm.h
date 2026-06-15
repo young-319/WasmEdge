@@ -152,6 +152,11 @@ WasmEdge_VMRegisterModuleFromImportWithAlias(
 /// discarded.
 /// After calling this function, a new anonymous module instance owned by the VM
 /// is instantiated, and the old one will be destroyed.
+/// A returned struct/array (GC) reference is retained as a collector root (see
+/// `WasmEdge_VMReleaseRef`); since this call also replaces the active module
+/// instance, release references from a previous rapid run before the next call,
+/// or they pin GC objects with stale module-instance metadata. A GC reference
+/// among the discarded overflow results is released automatically.
 ///
 /// This function is thread-safe.
 ///
@@ -180,6 +185,11 @@ WASMEDGE_CAPI_EXPORT extern WasmEdge_Result WasmEdge_VMRunWasmFromFile(
 /// discarded.
 /// After calling this function, a new anonymous module instance owned by the VM
 /// is instantiated, and the old one will be destroyed.
+/// A returned struct/array (GC) reference is retained as a collector root (see
+/// `WasmEdge_VMReleaseRef`); since this call also replaces the active module
+/// instance, release references from a previous rapid run before the next call,
+/// or they pin GC objects with stale module-instance metadata. A GC reference
+/// among the discarded overflow results is released automatically.
 ///
 /// This function is thread-safe.
 ///
@@ -210,6 +220,11 @@ WasmEdge_VMRunWasmFromBytes(WasmEdge_VMContext *Cxt, const WasmEdge_Bytes Bytes,
 /// be discarded.
 /// After calling this function, a new anonymous module instance owned by the VM
 /// is instantiated, and the old one will be destroyed.
+/// A returned struct/array (GC) reference is retained as a collector root (see
+/// `WasmEdge_VMReleaseRef`); since this call also replaces the active module
+/// instance, release references from a previous rapid run before the next call,
+/// or they pin GC objects with stale module-instance metadata. A GC reference
+/// among the discarded overflow results is released automatically.
 ///
 /// This function is thread-safe.
 ///
@@ -398,6 +413,11 @@ WasmEdge_VMValidate(WasmEdge_VMContext *Cxt) WASMEDGE_CAPI_NOEXCEPT;
 /// the exported function in this WASM module.
 /// After calling this function, a new anonymous module instance owned by the VM
 /// is instantiated, and the old one will be destroyed.
+/// A returned struct/array (GC) reference is retained as a collector root (see
+/// `WasmEdge_VMReleaseRef`); since this call also replaces the active module
+/// instance, release references from a previous rapid run before the next call,
+/// or they pin GC objects with stale module-instance metadata. A GC reference
+/// among the discarded overflow results is released automatically.
 ///
 /// This function is thread-safe.
 ///
@@ -418,7 +438,9 @@ WasmEdge_VMInstantiate(WasmEdge_VMContext *Cxt) WASMEDGE_CAPI_NOEXCEPT;
 /// or loaded. For calling the functions in registered WASM modules with module
 /// names, please use `WasmEdge_VMExecuteRegistered` instead. If the `Returns`
 /// buffer length is smaller than the arity of the function, the overflowed
-/// return values will be discarded.
+/// return values will be discarded. A discarded GC reference is released
+/// automatically; a reference handed back in `Returns` stays retained and must
+/// be released with `WasmEdge_VMReleaseRef` when done.
 ///
 /// This function is thread-safe.
 ///
@@ -443,7 +465,9 @@ WasmEdge_VMExecute(WasmEdge_VMContext *Cxt, const WasmEdge_String FuncName,
 /// this function to invoke exported WASM functions by their module names and
 /// function names until the VM context is reset. If the `Returns` buffer length
 /// is smaller than the arity of the function, the overflowed return values will
-/// be discarded.
+/// be discarded. As with `WasmEdge_VMExecute`, a discarded GC reference is
+/// released automatically; a reference handed back in `Returns` stays retained
+/// and must be released with `WasmEdge_VMReleaseRef`.
 ///
 /// This function is thread-safe.
 ///
@@ -559,6 +583,11 @@ WasmEdge_VMGetFunctionTypeRegistered(
 /// instances, and the registered instances except the WASI and plug-ins will
 /// all be cleared.
 ///
+/// This does NOT release the host-retained GC reference set: such references
+/// survive cleanup, but the module-instance pointer they embed dangles once the
+/// instances are torn down. Release them first (`WasmEdge_VMReleaseRef` /
+/// `WasmEdge_VMReleaseAllRefs`) if the host uses them across cleanup.
+///
 /// This function is thread-safe.
 ///
 /// \param Cxt the WasmEdge_VMContext to reset.
@@ -567,9 +596,19 @@ WasmEdge_VMCleanup(WasmEdge_VMContext *Cxt) WASMEDGE_CAPI_NOEXCEPT;
 
 /// Release a host-retained GC reference returned by the VM.
 ///
-/// When a function returns a GC-managed (struct/array) reference to the host,
-/// the runtime retains it as a GC root so the collector keeps it alive. Call
-/// this to release one such reference when the host no longer needs it.
+/// A returned GC-managed (struct/array) reference is retained as a GC root to
+/// keep it alive for the host; call this to release one when no longer needed.
+/// `Ref` must be a value previously returned as a function result; values whose
+/// heap type is not struct/array (funcref/externref/i31ref/null) are not
+/// retained roots and are silently skipped (a no-op).
+///
+/// KNOWN LIMITATION: an externalized (`extern.convert_any`) struct/array
+/// reference is retained but handed back typed as `externref`. Since this
+/// matches on the visible heap type, it is skipped here and can only be freed
+/// via `WasmEdge_VMReleaseAllRefs`.
+///
+/// Unreleased references survive WasmEdge_VMCleanup, but the module-instance
+/// pointer they embed then dangles; release them around cleanup.
 ///
 /// This function is thread-safe.
 ///
@@ -581,9 +620,12 @@ WasmEdge_VMReleaseRef(WasmEdge_VMContext *Cxt,
 
 /// Release several host-retained GC references returned by the VM.
 ///
-/// This function is thread-safe.
+/// Passing a null `Refs` or zero `Len` is a no-op. Each entry is released
+/// independently: entries that are not retained struct/array roots are silently
+/// skipped, and if the same reference appears multiple times in `Refs` each
+/// occurrence releases one retained instance.
 ///
-/// Passing a null `Refs` or zero `Len` is a no-op.
+/// This function is thread-safe.
 ///
 /// \param Cxt the WasmEdge_VMContext.
 /// \param Refs array of reference values to release.
@@ -593,6 +635,10 @@ WasmEdge_VMReleaseRefs(WasmEdge_VMContext *Cxt, const WasmEdge_Value *Refs,
                        const uint32_t Len) WASMEDGE_CAPI_NOEXCEPT;
 
 /// Release all host-retained GC references held by the VM.
+///
+/// After this call, all GC reference values previously returned to the host
+/// become invalid. Because the host-root set is shared across threads, this
+/// invalidates such references for every thread, not only the caller's.
 ///
 /// This function is thread-safe.
 ///

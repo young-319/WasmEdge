@@ -27,11 +27,12 @@ Expect<void> Executor::instantiate(Runtime::StackManager &StackMgr,
                        }));
       // Keep the init result on the (GC-rooted) value stack until the table is
       // registered: addTable broadcasts it into the table's slots and registers
-      // that instance as a root. Popping into a native local first would leave
-      // a GC-managed reference unrooted in the window before registration,
-      // where a concurrent collection could reclaim it.
+      // that as a root. Popping into a native local first would leave a
+      // GC-managed reference unrooted before registration, reclaimable by a
+      // concurrent collection.
       ModInst.addTable(Allocator, TabSeg.getTableType(),
                        StackMgr.peekTop<RefVariant>());
+      // Pop result from the stack.
       StackMgr.pop<ValVariant>();
     } else {
       // No init expression case. Use the null reference to initialize.

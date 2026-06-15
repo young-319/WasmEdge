@@ -35,11 +35,12 @@ Expect<void> Executor::instantiate(Runtime::StackManager &StackMgr,
 
     // Keep the init result on the (GC-rooted) value stack until the global is
     // registered: addGlobal copies it into the GlobalInstance and registers
-    // that instance as a root. Popping into a native local first would leave a
-    // GC-managed reference unrooted in the window before registration, where a
-    // concurrent collection could reclaim it.
+    // that as a root. Popping into a native local first would leave a
+    // GC-managed reference unrooted before registration, reclaimable by a
+    // concurrent collection.
     ModInst.addGlobal(Allocator, GlobSeg.getGlobalType(),
                       StackMgr.peekTop<ValVariant>());
+    // Pop result from the stack.
     StackMgr.pop<ValVariant>();
     const auto Index = ModInst.getGlobalNum() - 1;
     Runtime::Instance::GlobalInstance *GlobInst = *ModInst.getGlobal(Index);

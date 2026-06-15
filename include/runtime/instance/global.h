@@ -38,13 +38,21 @@ public:
   }
 
   // Registered as a GC root by address; a copy/move would leave the new object
-  // unregistered (its value invisible to the collector) and make the
-  // destructor's removeGlobal target an address the allocator never stored.
+  // unregistered (value invisible to the collector) and the destructor's
+  // removeGlobal targeting an address the allocator never stored.
   GlobalInstance(const GlobalInstance &) = delete;
   GlobalInstance(GlobalInstance &&) = delete;
   GlobalInstance &operator=(const GlobalInstance &) = delete;
   GlobalInstance &operator=(GlobalInstance &&) = delete;
 
+  /// Register this global with the GC allocator as a scanned root.
+  ///
+  /// Attach the GC allocator that scans and updates this global's Value.
+  /// Idempotent (attach-once), with the same import/cross-executor/host rules
+  /// as TableInstance::setAllocator: the first allocator wins, a regularly
+  /// instantiated global must not re-register, and a host global gets one only
+  /// when imported. Registers via addGlobal(); the instance must stay valid
+  /// until the matching removeGlobal().
   void setAllocator(GC::Allocator &A) noexcept {
     if (Allocator != nullptr) {
       return;
@@ -53,18 +61,18 @@ public:
     Allocator->addGlobal(*this);
   }
 
-  /// Getter of global type.
+  /// Getter for global type.
   const AST::GlobalType &getGlobalType() const noexcept { return GlobType; }
 
-  /// Getter of value.
+  /// Getter for value.
   ValVariant getValue() const noexcept { return Value; }
 
   /// Setter for value.
   void setValue(const ValVariant &Val) noexcept {
-    // The global is a GC root scanned during marking. Shade both the
-    // overwritten and the newly stored reference so a concurrent collection
-    // does not miss an object that becomes reachable only through this global
-    // after the root snapshot (matches the struct/array field write barriers).
+    // The global is a GC root scanned during marking; shade both the
+    // overwritten and newly stored reference so a concurrent collection does
+    // not miss an object reachable only through this global after the root
+    // snapshot (matches the struct/array field write barriers).
     if (Allocator) {
       Allocator->writeBarrier(Value);
       Allocator->writeBarrier(Val);
@@ -72,10 +80,28 @@ public:
     Value = Val;
   }
 
+  /// Get a raw, unbarriered pointer to the stored value.
+  ///
+  /// AOT fast path only: compiled global.get/global.set load and store through
+  /// this address directly (see compiler.cpp). Other runtime mutation must use
+  /// setValue(), which runs the write barrier. The store here carries no
+  /// barrier, so for a reference-typed global the compiled global.set instead
+  /// calls the kWriteBarrier intrinsic (proxyWriteBarrier) on the overwritten
+  /// and newly stored reference, reproducing setValue()'s shading; that plus
+  /// the conservative native-stack scan keeps the direct store sound.
   ValVariant *getAddress() noexcept { return &Value; }
 
 private:
   friend class GC::Allocator;
+  /// Detach this global from the allocator during allocator teardown.
+  ///
+  /// Teardown contract: after setAllocator()/addGlobal(), the allocator may
+  /// dereference this instance until a matching removeGlobal() (from the
+  /// destructor) or clearAllocator(). The Allocator pointer is read without
+  /// synchronization on the destructor and barrier paths, so global and
+  /// allocator teardown must be single-threaded w.r.t. each other: either
+  /// ~GlobalInstance removes the registration before ~Allocator, or ~Allocator
+  /// calls clearAllocator() under its heap lock first.
   void clearAllocator(GC::Allocator &A) noexcept {
     if (Allocator == &A) {
       Allocator = nullptr;
