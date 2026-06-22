@@ -788,5 +788,16 @@ Touch a `utils/docker/**` file on the test branch so `docker.yml` runs. Verify t
 
 ## Measurement log
 
+Baseline captured from `build.yml` run `27939530619` (WasmEdge/WasmEdge, `master`, 2026-06-21). `after` columns are filled by the human after pushing the W3 branch and running cold+warm CI.
+
 | date | workstream | job | before (min) | after (min) | run id |
 |------|-----------|-----|-------------:|------------:|--------|
+| 2026-06-22 | baseline | macOS / MacOS 15 (x86_64) | 37 | | 27939530619 |
+| 2026-06-22 | baseline | Windows-MSVC / Build on Windows Server 2025 | 23 | | 27939530619 |
+| 2026-06-22 | baseline | Windows / Build on Windows Server 2025 | 18 | | 27939530619 |
+| 2026-06-22 | baseline | macOS / MacOS 14 (arm64) | 16 | | 27939530619 |
+| 2026-06-22 | baseline | Ubuntu / ubuntu-24.04 x86_64 (clang++, Release) | 16 | | 27939530619 |
+| 2026-06-22 | baseline | Ubuntu / ubuntu-24.04 x86_64 (g++, Debug) | 13 | | 27939530619 |
+| 2026-06-22 | baseline | Alpine (static) / Build on Alpine (static lib) | 16 | | 27939530619 |
+| 2026-06-22 | baseline | Android / Build on Android | 3 | | 27939530619 |
+| 2026-06-22 | baseline | Manylinux_2_28 / manylinux_2_28 x86_64 | 4 | | 27939530619 |
