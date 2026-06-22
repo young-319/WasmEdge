@@ -731,6 +731,8 @@ Run the Measurement command. Record macOS x86_64 before/after (target: well belo
 
 ## Phase 3 (W4, optional) — Image smoke-test
 
+> **DEFERRED (2026-06-23).** Not implemented. The Step-1 sketch below is insufficient: `utils/docker/docker-bake.alpine-base.hcl` builds a **multi-platform** target (`linux/amd64,linux/arm64`), and multi-platform images cannot be `docker load`ed into the local daemon — so a `docker run` smoke-test cannot reach the freshly-built image without restructuring the bake jobs (`load: true` on PR, single-platform targets only), which only the manylinux/ubuntu targets support. W4 is optional and reliability-only (no per-PR speed effect), so it was deferred rather than shipped half-correct. A proper implementation would smoke-test only the single-platform targets and skip the multi-arch ones.
+
 > Reliability only (prevents a broken weekly image reaching PRs); the image pipeline is weekly-amortized, so this does not change per-PR time. Implement only if adopted.
 
 ### Task 3.1: Add an in-image smoke build before publishing
