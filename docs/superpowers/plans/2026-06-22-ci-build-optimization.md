@@ -790,29 +790,29 @@ Touch a `utils/docker/**` file on the test branch so `docker.yml` runs. Verify t
 
 ## Measurement log
 
-Baseline captured from `build.yml` run `27939530619` (WasmEdge/WasmEdge, `master`, 2026-06-21).
+Three runs on `build.yml`, branch `ci/build-cache-optimization`:
+- **baseline** — run `27939530619` (`master`, 2026-06-21), pre-sccache.
+- **cold** — run `28000151841` (2026-06-23), first all-green run (carries the MSVC PDB fix). First run that populates the new sccache caches; Windows-MSVC is fully cold (it failed C1041 on every prior run, so never stored a cache).
+- **warm** — run `28002296004` (2026-06-23), back-to-back rerun reading the caches `28000151841` stored.
 
-`after` column = W3 run `28000151841` (branch `ci/build-cache-optimization`, 2026-06-23), the first all-green run (it carries the MSVC PDB fix). Cache state on this run is **mixed**: sccache is warm for every job that already succeeded on an earlier branch run (it reads entries those runs stored), but **cold for Windows-MSVC** — that job failed on every prior run (C1041), so this is its first cache-populating build. Hence MSVC went *up* 23→26 (cold sccache + `/Z7` embedded debug info overhead) and will only show its win on a subsequent warm run. A clean fully-warm pass (empty-commit rerun) is still pending and would lower the warm-eligible jobs further.
+| job | baseline | cold | warm | run ids (cold / warm) |
+|-----|---------:|-----:|-----:|------------------------|
+| macOS / MacOS 15 (x86_64) | 37 | 27 | FAIL† | 28000151841 / 28002296004 |
+| Windows-MSVC / Build on Windows Server 2025 | 23 | 26 | 24 | 28000151841 / 28002296004 |
+| Windows / Build on Windows Server 2025 | 18 | 18 | 19 | 28000151841 / 28002296004 |
+| macOS / MacOS 14 (arm64) | 16 | 13 | 15 | 28000151841 / 28002296004 |
+| Ubuntu / ubuntu-24.04 x86_64 (clang++, Release) | 16 | 13 | 13 | 28000151841 / 28002296004 |
+| Ubuntu / ubuntu-24.04 x86_64 (g++, Debug) | 13 | 12 | 11 | 28000151841 / 28002296004 |
+| Alpine (static) / Build on Alpine (static lib)‡ | 16 | 14 | 9 | 28000151841 / 28002296004 |
+| Android / Build on Android‡ | 3 | 3 | 3 | 28000151841 / 28002296004 |
+| Manylinux_2_28 / manylinux_2_28 x86_64‡ | 4 | 4 | 4 | 28000151841 / 28002296004 |
 
-| date | workstream | job | before (min) | after (min) | run id |
-|------|-----------|-----|-------------:|------------:|--------|
-| 2026-06-22 | baseline | macOS / MacOS 15 (x86_64) | 37 | | 27939530619 |
-| 2026-06-22 | baseline | Windows-MSVC / Build on Windows Server 2025 | 23 | | 27939530619 |
-| 2026-06-22 | baseline | Windows / Build on Windows Server 2025 | 18 | | 27939530619 |
-| 2026-06-22 | baseline | macOS / MacOS 14 (arm64) | 16 | | 27939530619 |
-| 2026-06-22 | baseline | Ubuntu / ubuntu-24.04 x86_64 (clang++, Release) | 16 | | 27939530619 |
-| 2026-06-22 | baseline | Ubuntu / ubuntu-24.04 x86_64 (g++, Debug) | 13 | | 27939530619 |
-| 2026-06-22 | baseline | Alpine (static) / Build on Alpine (static lib) | 16 | | 27939530619 |
-| 2026-06-22 | baseline | Android / Build on Android | 3 | | 27939530619 |
-| 2026-06-22 | baseline | Manylinux_2_28 / manylinux_2_28 x86_64 | 4 | | 27939530619 |
-| 2026-06-23 | W3 (warm*) | macOS / MacOS 15 (x86_64) | 37 | 27 | 28000151841 |
-| 2026-06-23 | W3 (cold)  | Windows-MSVC / Build on Windows Server 2025 | 23 | 26 | 28000151841 |
-| 2026-06-23 | W3 (warm*) | Windows / Build on Windows Server 2025 | 18 | 18 | 28000151841 |
-| 2026-06-23 | W3 (warm*) | macOS / MacOS 14 (arm64) | 16 | 13 | 28000151841 |
-| 2026-06-23 | W3 (warm*) | Ubuntu / ubuntu-24.04 x86_64 (clang++, Release) | 16 | 13 | 28000151841 |
-| 2026-06-23 | W3 (warm*) | Ubuntu / ubuntu-24.04 x86_64 (g++, Debug) | 13 | 12 | 28000151841 |
-| 2026-06-23 | W3 (n/a)   | Alpine (static) / Build on Alpine (static lib) | 16 | 14 | 28000151841 |
-| 2026-06-23 | W3 (n/a)   | Android / Build on Android | 3 | 3 | 28000151841 |
-| 2026-06-23 | W3 (n/a)   | Manylinux_2_28 / manylinux_2_28 x86_64 | 4 | 4 | 28000151841 |
+**Findings.**
+- **Linux compile-bound jobs** (Ubuntu) get a stable **~2–3 min** win from sccache, holding across cold and warm.
+- **macOS x86_64** — the headline critical path — dropped **37→27 cold**. The warm number is missing: the warm rerun hit a transient `sccache: error: Timed out waiting for server startup. Maybe the remote service is unreachable?` at the CMake compiler probe, which **hard-failed the build** (see Reliability note). A re-run of that one job is needed for its warm number.
+- **Windows-MSVC** 23→26 cold→24 warm: the cache helps once primed, but warm lands ≈ baseline because the `/Z7` embedded-debug-info cost (added to dodge the sccache+PDB C1041 conflict) roughly cancels the cache win. Net ≈ neutral, not a regression.
+- **Windows (clang)** stays ≈ flat (compile not the bottleneck; the LLVM-zip cache only shortens download).
 
-\* "warm" = sccache had prior-run entries to read but this run did not get a dedicated cache-priming pass before measuring; a true back-to-back warm rerun should match or beat these. "n/a" = job is script-isolated (Alpine `docker`) or already <5 min (Android, manylinux) and not sccache-wrapped — deltas are runner variance, not cache effect.
+† **Reliability note (action needed before merge).** Routing the compiler through `CMAKE_CXX_COMPILER_LAUNCHER=sccache` means an sccache *server-startup* failure (GHA cache backend briefly unreachable) aborts the entire build — as happened to macOS x86_64 in the warm run. Backend blips *during* compilation are non-fatal (sccache falls back to a cache miss); only server startup is fatal. Mitigation: add a pre-build step that starts the server with a short retry and a `sccache --show-stats` health check, so a startup blip is retried instead of killing a ~25-min job.
+
+‡ Not sccache-wrapped (Alpine `docker`-isolated; Android/manylinux already <5 min) — deltas are runner/layer-cache variance, not cache effect. Alpine's 16→9 is noise, not attributable to W3.
