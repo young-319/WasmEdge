@@ -790,7 +790,9 @@ Touch a `utils/docker/**` file on the test branch so `docker.yml` runs. Verify t
 
 ## Measurement log
 
-Baseline captured from `build.yml` run `27939530619` (WasmEdge/WasmEdge, `master`, 2026-06-21). `after` columns are filled by the human after pushing the W3 branch and running cold+warm CI.
+Baseline captured from `build.yml` run `27939530619` (WasmEdge/WasmEdge, `master`, 2026-06-21).
+
+`after` column = W3 run `28000151841` (branch `ci/build-cache-optimization`, 2026-06-23), the first all-green run (it carries the MSVC PDB fix). Cache state on this run is **mixed**: sccache is warm for every job that already succeeded on an earlier branch run (it reads entries those runs stored), but **cold for Windows-MSVC** — that job failed on every prior run (C1041), so this is its first cache-populating build. Hence MSVC went *up* 23→26 (cold sccache + `/Z7` embedded debug info overhead) and will only show its win on a subsequent warm run. A clean fully-warm pass (empty-commit rerun) is still pending and would lower the warm-eligible jobs further.
 
 | date | workstream | job | before (min) | after (min) | run id |
 |------|-----------|-----|-------------:|------------:|--------|
@@ -803,3 +805,14 @@ Baseline captured from `build.yml` run `27939530619` (WasmEdge/WasmEdge, `master
 | 2026-06-22 | baseline | Alpine (static) / Build on Alpine (static lib) | 16 | | 27939530619 |
 | 2026-06-22 | baseline | Android / Build on Android | 3 | | 27939530619 |
 | 2026-06-22 | baseline | Manylinux_2_28 / manylinux_2_28 x86_64 | 4 | | 27939530619 |
+| 2026-06-23 | W3 (warm*) | macOS / MacOS 15 (x86_64) | 37 | 27 | 28000151841 |
+| 2026-06-23 | W3 (cold)  | Windows-MSVC / Build on Windows Server 2025 | 23 | 26 | 28000151841 |
+| 2026-06-23 | W3 (warm*) | Windows / Build on Windows Server 2025 | 18 | 18 | 28000151841 |
+| 2026-06-23 | W3 (warm*) | macOS / MacOS 14 (arm64) | 16 | 13 | 28000151841 |
+| 2026-06-23 | W3 (warm*) | Ubuntu / ubuntu-24.04 x86_64 (clang++, Release) | 16 | 13 | 28000151841 |
+| 2026-06-23 | W3 (warm*) | Ubuntu / ubuntu-24.04 x86_64 (g++, Debug) | 13 | 12 | 28000151841 |
+| 2026-06-23 | W3 (n/a)   | Alpine (static) / Build on Alpine (static lib) | 16 | 14 | 28000151841 |
+| 2026-06-23 | W3 (n/a)   | Android / Build on Android | 3 | 3 | 28000151841 |
+| 2026-06-23 | W3 (n/a)   | Manylinux_2_28 / manylinux_2_28 x86_64 | 4 | 4 | 28000151841 |
+
+\* "warm" = sccache had prior-run entries to read but this run did not get a dedicated cache-priming pass before measuring; a true back-to-back warm rerun should match or beat these. "n/a" = job is script-isolated (Alpine `docker`) or already <5 min (Android, manylinux) and not sccache-wrapped — deltas are runner variance, not cache effect.
