@@ -790,14 +790,15 @@ Touch a `utils/docker/**` file on the test branch so `docker.yml` runs. Verify t
 
 ## Measurement log
 
-Three runs on `build.yml`, branch `ci/build-cache-optimization`:
+Four runs on `build.yml`, branch `ci/build-cache-optimization`:
 - **baseline** — run `27939530619` (`master`, 2026-06-21), pre-sccache.
 - **cold** — run `28000151841` (2026-06-23), first all-green run (carries the MSVC PDB fix). First run that populates the new sccache caches; Windows-MSVC is fully cold (it failed C1041 on every prior run, so never stored a cache).
 - **warm** — run `28002296004` (2026-06-23), back-to-back rerun reading the caches `28000151841` stored.
+- **warm+fix** — run `28028377975` (2026-06-23), warm rerun carrying the sccache-startup retry mitigation. Supplies the macOS x86_64 warm number that `28002296004` lost to the flake (†).
 
 | job | baseline | cold | warm | run ids (cold / warm) |
 |-----|---------:|-----:|-----:|------------------------|
-| macOS / MacOS 15 (x86_64) | 37 | 27 | FAIL† | 28000151841 / 28002296004 |
+| macOS / MacOS 15 (x86_64) | 37 | 27 | 31† | 28000151841 / 28028377975† |
 | Windows-MSVC / Build on Windows Server 2025 | 23 | 26 | 24 | 28000151841 / 28002296004 |
 | Windows / Build on Windows Server 2025 | 18 | 18 | 19 | 28000151841 / 28002296004 |
 | macOS / MacOS 14 (arm64) | 16 | 13 | 15 | 28000151841 / 28002296004 |
@@ -809,10 +810,10 @@ Three runs on `build.yml`, branch `ci/build-cache-optimization`:
 
 **Findings.**
 - **Linux compile-bound jobs** (Ubuntu) get a stable **~2–3 min** win from sccache, holding across cold and warm.
-- **macOS x86_64** — the headline critical path — dropped **37→27 cold**. The warm number is missing: the warm rerun hit a transient `sccache: error: Timed out waiting for server startup. Maybe the remote service is unreachable?` at the CMake compiler probe, which **hard-failed the build** (see Reliability note). A re-run of that one job is needed for its warm number.
+- **macOS x86_64** — the headline critical path — runs **27–31 min vs 37 baseline** (cold 27; warm+fix 31; runner-noisy because the remaining time is dominated by the from-source `lld` build, which brew compiles outside sccache). W2's `lld` Homebrew bottle removes that chunk and is the next lever here.
 - **Windows-MSVC** 23→26 cold→24 warm: the cache helps once primed, but warm lands ≈ baseline because the `/Z7` embedded-debug-info cost (added to dodge the sccache+PDB C1041 conflict) roughly cancels the cache win. Net ≈ neutral, not a regression.
 - **Windows (clang)** stays ≈ flat (compile not the bottleneck; the LLVM-zip cache only shortens download).
 
-† **Reliability note (action needed before merge).** Routing the compiler through `CMAKE_CXX_COMPILER_LAUNCHER=sccache` means an sccache *server-startup* failure (GHA cache backend briefly unreachable) aborts the entire build — as happened to macOS x86_64 in the warm run. Backend blips *during* compilation are non-fatal (sccache falls back to a cache miss); only server startup is fatal. Mitigation: add a pre-build step that starts the server with a short retry and a `sccache --show-stats` health check, so a startup blip is retried instead of killing a ~25-min job.
+† **Reliability flake — fixed and validated.** Routing the compiler through `CMAKE_CXX_COMPILER_LAUNCHER=sccache` made an sccache *server-startup* failure (GHA cache backend briefly unreachable) abort the entire build — it took down macOS x86_64 in warm run `28002296004`. Backend blips *during* compilation are non-fatal (sccache falls back to a cache miss); only server startup is fatal. Fix (commit `141209db7`): a "Warm up sccache server" step after each `Setup sccache` retries `sccache --show-stats` with backoff, so a startup blip is retried instead of killing a ~25-min job, and a genuinely-down backend fails fast in ~1 min. Validated in run `28028377975`: macOS x86_64 went green (31 min) and no job hit the startup flake. (Run `28028377975` is "failure" overall only because of the two pre-existing reds — Fedora Rawhide + ubuntu-24.04-coverage — which also fail on `master`.)
 
 ‡ Not sccache-wrapped (Alpine `docker`-isolated; Android/manylinux already <5 min) — deltas are runner/layer-cache variance, not cache effect. Alpine's 16→9 is noise, not attributable to W3.
